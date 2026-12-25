@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""BTC-USDT-SWAP 1H MA5/MA20 bidirectional paper trading, 50x, 2% margin.
+"""BTC-USDT-SWAP 1H MA5/MA20 bidirectional paper trading, 50x, all-in margin on 10 USDT equity.
 Golden cross -> long, death cross -> short. Skip entry if cross gap >0.1%,
-or the two lines' extremes are too far apart (>0.5%) either over the last
-20 candles or between the previous cross and this cross (combined rule).
+or the two lines' extremes between the previous cross and this cross
+are too far apart (>0.5%). Recent-20-candle spread filter removed
+2026-12-25 at Yang's request. Exit (Yang's idea, backtested +9.82%/60d):
+price breaks MA10 by >0.1% and fails to reclaim within 1 candle -> close;
+reclaim -> keep holding. Reverse cross still closes/reverses.
 Paper only: OKX public data, no API key, no real funds."""
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -11,8 +14,8 @@ from ma_strategy import candles, ma
 HERE = os.path.dirname(os.path.abspath(__file__))
 ACCT = os.path.join(HERE, "perp_account.json")
 STATE = os.path.join(HERE, "strategy_state.json")
-LEV, MARGIN_FRAC, FEE = 50, 0.02, 0.0005
-MAX_GAP, MAX_SPREAD = 0.001, 0.005
+LEV, MARGIN_FRAC, FEE = 50, 1.0, 0.0005  # Yang 2026-12-25: equity 10 USDT, all-in margin each trade
+MAX_GAP, MAX_SPREAD = 0.0025, 0.005
 
 def load(path, default):
     return json.load(open(path)) if os.path.exists(path) else default
@@ -28,6 +31,7 @@ all5 = [ma(closes, 5, j) for j in range(len(closes))]
 all20 = [ma(closes, 20, j) for j in range(len(closes))]
 ma5s, ma20s = all5[i - 19:i + 1], all20[i - 19:i + 1]
 ma5, ma20, p5, p20 = ma5s[-1], ma20s[-1], all5[i - 1], all20[i - 1]
+ma10 = ma(closes, 10, i)
 px = closes[-1]
 gap = (ma5 - ma20) / ma20
 long_spread = (max(ma5s) - min(ma20s)) / px
@@ -83,11 +87,21 @@ def open_position(side):
     action = f"opened_{side}"
 
 if state.get("last_candle_ts") != rows[-1]["ts"]:
+    if pos:
+        broken = (pos["side"] == "long" and px < ma10 * 0.999) or \
+                 (pos["side"] == "short" and px > ma10 * 1.001)
+        if broken:
+            if not pos.get("ma10_break_ts"):
+                pos["ma10_break_ts"] = rows[-1]["ts"]
+            elif rows[-1]["ts"] - pos["ma10_break_ts"] >= 3600000:
+                close_position("closed_ma10_pullback_failed")
+        else:
+            pos["ma10_break_ts"] = None
     if signal == "golden_cross":
         if pos and pos["side"] == "short":
             close_position("closed_short_on_golden_cross")
         if not pos:
-            if gap > MAX_GAP or long_spread > MAX_SPREAD or between_long_spread > MAX_SPREAD:
+            if gap > MAX_GAP or between_long_spread > MAX_SPREAD:
                 action = "skipped_long_lines_too_far"
             else:
                 open_position("long")
@@ -95,7 +109,7 @@ if state.get("last_candle_ts") != rows[-1]["ts"]:
         if pos and pos["side"] == "long":
             close_position("closed_long_on_death_cross")
         if not pos:
-            if gap < -MAX_GAP or short_spread > MAX_SPREAD or between_short_spread > MAX_SPREAD:
+            if gap < -MAX_GAP or between_short_spread > MAX_SPREAD:
                 action = "skipped_short_lines_too_far"
             else:
                 open_position("short")
@@ -110,7 +124,7 @@ if pos:
     direction = 1 if pos["side"] == "long" else -1
     unreal = direction * pos["margin"] * LEV * (px - pos["entry"]) / pos["entry"]
 print(json.dumps({"signal": signal, "action": action, "price": px,
-                  "ma5": round(ma5, 2), "ma20": round(ma20, 2),
+                  "ma5": round(ma5, 2), "ma10": round(ma10, 2), "ma20": round(ma20, 2),
                   "gap_pct": round(gap * 100, 4),
                   "long_spread_pct": round(long_spread * 100, 4),
                   "short_spread_pct": round(short_spread * 100, 4),
