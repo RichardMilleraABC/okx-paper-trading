@@ -24,7 +24,7 @@ acct = load(ACCT, {"equity_usdt": 100000.0, "initial_usdt": 100000.0,
                    "position": None, "trades": []})
 state = load(STATE, {})
 
-rows = [r for r in candles("BTC-USDT-SWAP", "1H", 300) if r["confirm"] == "1"]
+rows = candles("BTC-USDT-SWAP", "1H", 300)  # include forming candle: Yang 2026-12-26 wants 5-min intra-candle checks, no waiting for close
 closes = [r["close"] for r in rows]
 i = len(rows) - 1
 all5 = [ma(closes, 5, j) for j in range(len(closes))]
@@ -86,7 +86,10 @@ def open_position(side):
     acct["trades"].append({"side": f"open_{side}", "entry": px, "margin": round(margin, 2)})
     action = f"opened_{side}"
 
-if state.get("last_candle_ts") != rows[-1]["ts"]:
+cross_key = f"{rows[-1]['ts']}:{signal}"
+if signal in ("golden_cross","death_cross") and state.get("last_cross_key") == cross_key:
+    signal = "hold_long_bias" if ma5 > ma20 else "hold_short_bias"
+if True:
     if pos:
         broken = (pos["side"] == "long" and px < ma10 * 0.999) or \
                  (pos["side"] == "short" and px > ma10 * 1.001)
@@ -114,6 +117,8 @@ if state.get("last_candle_ts") != rows[-1]["ts"]:
             else:
                 open_position("short")
     state["last_candle_ts"] = rows[-1]["ts"]
+    if signal in ("golden_cross","death_cross"):
+        state["last_cross_key"] = cross_key
     state["last_signal"] = signal
 
 json.dump(acct, open(ACCT, "w"), indent=2, ensure_ascii=False)
