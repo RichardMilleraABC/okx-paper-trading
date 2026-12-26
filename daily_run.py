@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """BTC-USDT-SWAP 1H MA5/MA20 bidirectional paper trading, 50x, all-in margin on 10 USDT equity.
-Golden cross -> long, death cross -> short. Skip entry if cross gap >0.1%,
+Golden cross -> long, death cross -> short. Skip entry if cross gap >0.25%,
 or the two lines' extremes between the previous cross and this cross
 are too far apart (>0.5%). Recent-20-candle spread filter removed
 2026-12-25 at Yang's request. Exit (Yang's idea, backtested +9.82%/60d):
@@ -20,7 +20,7 @@ MAX_GAP, MAX_SPREAD = 0.0025, 0.005
 def load(path, default):
     return json.load(open(path)) if os.path.exists(path) else default
 
-acct = load(ACCT, {"equity_usdt": 100000.0, "initial_usdt": 100000.0,
+acct = load(ACCT, {"equity_usdt": 10.0, "initial_usdt": 10.0,
                    "position": None, "trades": []})
 state = load(STATE, {})
 
